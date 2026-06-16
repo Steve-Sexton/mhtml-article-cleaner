@@ -46,6 +46,9 @@ These guards are load-bearing, not incidental:
 
 ## Known gaps (don't "rediscover" these)
 - No platform detector for VentureBeat-style pages: they fall back to the
-  largest-`<div>` heuristic and can leak a `<header>` / newsletter `<form>`.
-- Output occasionally duplicates the title `<h1>`; dedup only removes an `<h1>`
-  whose normalized text exactly matches the title.
+  largest-`<div>` heuristic. Interactive/structural chrome is now stripped
+  (`_CHROME_TAGS`), but unclassed newsletter *promo text* in plain `<div>`s can
+  still trail the article (whole-token noise matching doesn't catch it).
+- Duplicate title `<h1>` is mostly resolved by stripping the chrome `<header>`,
+  but can still occur if a standalone body `<h1>` differs from `<title>` only by
+  a site suffix (e.g. "… | VentureBeat"); dedup matches normalized text exactly.

@@ -588,6 +588,37 @@ def test_clean_html_dedupes_h1_inside_hs_cos_wrapper() -> None:
     assert 'body' in out
 
 
+def test_clean_html_strips_interactive_and_structural_chrome() -> None:
+    """Regression (VentureBeat): a page whose article root also encloses a site
+    ``<header>`` (carrying the headline) and a newsletter ``<form>`` with
+    ``<button>`` controls must come out with neither. Stripping the header also
+    removes the duplicate ``<h1>``: the body headline ("Cool Headline") differs
+    from the ``<title>`` only by a " | VentureBeat" site suffix, so plain dedupe
+    leaves both — removing the chrome header is what collapses it to one.
+    """
+    html = (
+        '<html><head><title>Cool Headline | VentureBeat</title></head><body>'
+        '<div>'
+        '<nav><a href="#">menu</a></nav>'
+        '<header><h1>Cool Headline</h1></header>'
+        '<p>Real article paragraph one, long enough to dominate the page text.</p>'
+        '<p>Real article paragraph two keeps this div the largest.</p>'
+        '<form><button></button><button>Get updates</button></form>'
+        '<footer>VB Daily AI Weekly Privacy Notice</footer>'
+        '</div></body></html>'
+    )
+    out = _clean(html)
+    # Article body survives.
+    assert 'Real article paragraph one' in out
+    assert 'Real article paragraph two' in out
+    # All interactive/structural chrome is gone.
+    for fragment in ('<form', '<button', '<nav', '<header', '<footer',
+                     'Get updates', 'menu', 'VB Daily'):
+        assert fragment not in out, fragment
+    # The leaked-header headline no longer duplicates the prepended title.
+    assert out.count('<h1>') == 1
+
+
 def test_find_article_root_ignores_substring_id_matches() -> None:
     """An id like ``mainstream-nav`` must not be picked as the article root."""
     html = (

@@ -71,6 +71,14 @@ _HS_WRAPPER_MIN_TEXT_RATIO = 0.5
 # like scripts.
 _EMBED_TAGS = ('iframe', 'object', 'embed')
 
+# Page chrome that has no place in a standalone reading view: site navigation,
+# the page/article header (a duplicate of the headline we prepend ourselves),
+# the footer, and interactive form controls (newsletter signup boxes etc.).
+# Stripped wholesale like scripts. The article title is read from <title> in
+# <head>, which is never one of these, so removing them cannot lose the title.
+_CHROME_TAGS = ('nav', 'header', 'footer', 'form', 'button', 'input',
+                'select', 'textarea')
+
 # Tags that carry content even with no text of their own, so an element that
 # wraps one is not "empty". Used by the non-content prune.
 _MEDIA_TAGS = ('img', 'picture', 'svg', 'video', 'audio', 'source', 'canvas',
@@ -473,12 +481,13 @@ class MHTMLCleaner:
     def clean_html(self, html: str, images: dict[str, bytes]) -> str:
         """Clean HTML content, removing extraneous elements."""
         soup = BeautifulSoup(html, 'html.parser')
-        # Drop executable/embedded/styling elements outright: scripts, the
-        # interactive embeds in _EMBED_TAGS, and stylesheets. Input <style>/
-        # <link> would otherwise leak raw CSS into the output (and inflate the
+        # Drop executable/embedded/styling/chrome elements outright: scripts,
+        # the interactive embeds in _EMBED_TAGS, stylesheets, and the page
+        # chrome in _CHROME_TAGS (nav/header/footer/forms). Input <style>/<link>
+        # would otherwise leak raw CSS into the output (and inflate the
         # largest-<div> heuristic); the output gets its own stylesheet instead.
         for tag in soup.find_all(['script', 'noscript', 'style', 'link',
-                                  *_EMBED_TAGS]):
+                                  *_EMBED_TAGS, *_CHROME_TAGS]):
             tag.decompose()
 
         article_content = self._find_article_root(soup)
