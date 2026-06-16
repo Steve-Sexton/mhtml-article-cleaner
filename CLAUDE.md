@@ -45,10 +45,11 @@ These guards are load-bearing, not incidental:
   platform detectors near the top; don't reorder existing ones blindly.
 
 ## Known gaps (don't "rediscover" these)
-- No platform detector for VentureBeat-style pages: they fall back to the
-  largest-`<div>` heuristic. Interactive/structural chrome is now stripped
-  (`_CHROME_TAGS`), but unclassed newsletter *promo text* in plain `<div>`s can
-  still trail the article (whole-token noise matching doesn't catch it).
-- Duplicate title `<h1>` is mostly resolved by stripping the chrome `<header>`,
-  but can still occur if a standalone body `<h1>` differs from `<title>` only by
-  a site suffix (e.g. "… | VentureBeat"); dedup matches normalized text exactly.
+- Interactive/structural/tangential chrome is stripped via `_CHROME_TAGS`
+  (incl. `<aside>` newsletter/promo boxes); `_canonical_title` drops a
+  site/byline suffix when the body `<h1>` is a separator-bounded prefix of
+  `<title>`. Verified clean across VentureBeat + Medium.
+- A page may still emit multiple `<h1>`s when it authors *section headings* as
+  `<h1>` (e.g. "Conclusion", "References") — that is correct, not a bug.
+- When a page's own `<h1>` differs in wording from its `<title>` (not just a
+  suffix), the `<title>` suffix is kept; not safely dedupable. Rare, cosmetic.
