@@ -58,6 +58,12 @@ _ALLOWED_IMAGE_MIMES = frozenset({
 
 DEFAULT_OUTPUT_FILENAME = 'clean_article.html'
 
+# Strong separators a site appends before a byline/publication/site name in the
+# <title> (e.g. "Headline | by Author | Medium", "Headline — VentureBeat").
+# Plain " - " is intentionally excluded: it appears inside real headlines too
+# often to treat as a suffix boundary.
+_TITLE_SUFFIX_SEPARATORS = (' | ', ' — ', ' – ', ' · ')
+
 _BOUNDARY_RE = re.compile(rb'boundary=(?:"([^"]+)"|([^\s;]+))', re.IGNORECASE)
 _HS_WRAPPER_RE = re.compile(r'hs_cos_wrapper')
 # HubSpot reuses ``hs_cos_wrapper`` for CTA/widget embeds, not just the article
@@ -70,6 +76,15 @@ _HS_WRAPPER_MIN_TEXT_RATIO = 0.5
 # source as a ``cid:`` part, so they render as dead boxes; stripped wholesale
 # like scripts.
 _EMBED_TAGS = ('iframe', 'object', 'embed')
+
+# Page chrome that has no place in a standalone reading view: site navigation,
+# the page/article header (a duplicate of the headline we prepend ourselves),
+# the footer, ``<aside>`` (tangential content — newsletter/promo/related-link
+# boxes and pull-quotes), and interactive form controls. Stripped wholesale
+# like scripts. The article title is read from <title> in <head>, which is
+# never one of these, so removing them cannot lose the title.
+_CHROME_TAGS = ('nav', 'header', 'footer', 'aside', 'form', 'button', 'input',
+                'select', 'textarea')
 
 # Tags that carry content even with no text of their own, so an element that
 # wraps one is not "empty". Used by the non-content prune.
@@ -473,12 +488,13 @@ class MHTMLCleaner:
     def clean_html(self, html: str, images: dict[str, bytes]) -> str:
         """Clean HTML content, removing extraneous elements."""
         soup = BeautifulSoup(html, 'html.parser')
-        # Drop executable/embedded/styling elements outright: scripts, the
-        # interactive embeds in _EMBED_TAGS, and stylesheets. Input <style>/
-        # <link> would otherwise leak raw CSS into the output (and inflate the
+        # Drop executable/embedded/styling/chrome elements outright: scripts,
+        # the interactive embeds in _EMBED_TAGS, stylesheets, and the page
+        # chrome in _CHROME_TAGS (nav/header/footer/forms). Input <style>/<link>
+        # would otherwise leak raw CSS into the output (and inflate the
         # largest-<div> heuristic); the output gets its own stylesheet instead.
         for tag in soup.find_all(['script', 'noscript', 'style', 'link',
-                                  *_EMBED_TAGS]):
+                                  *_EMBED_TAGS, *_CHROME_TAGS]):
             tag.decompose()
 
         article_content = self._find_article_root(soup)
@@ -694,17 +710,22 @@ class MHTMLCleaner:
 
     @staticmethod
     def _extract_title(soup: BeautifulSoup) -> str:
-        """Return the document ``<title>`` text, falling back to the first
-        ``<h1>``, or ``''`` when neither carries text."""
+        """Return the canonical article title.
+
+        Prefers the document ``<title>``, but when the page's own first
+        ``<h1>`` is the clean headline that ``<title>`` merely extends with a
+        site/byline suffix (``Headline | by Author | Medium``), the ``<h1>``
+        text wins — that drops the chrome suffix and lets title dedupe collapse
+        the duplicate headline. Falls back to the first ``<h1>``, then ``''``.
+        """
+        h1 = soup.find('h1')
+        h1_text = h1.get_text(strip=True) if h1 else ''
         title_tag = soup.find('title')
         if title_tag:
             text = title_tag.get_text(strip=True)
             if text:
-                return text
-        h1 = soup.find('h1')
-        if h1:
-            return h1.get_text(strip=True)
-        return ''
+                return _canonical_title(text, h1_text)
+        return h1_text
 
     @staticmethod
     def _build_output_document(root: Tag, title: str) -> str:
@@ -896,6 +917,26 @@ def _extract_image_key(headers: dict[str, str]) -> Optional[str]:
     if loc:
         return loc
     return None
+
+
+def _canonical_title(title_text: str, h1_text: str) -> str:
+    """Choose the cleaner of the ``<title>`` and the page's first ``<h1>``.
+
+    Returns ``h1_text`` when it equals ``title_text`` or is a separator-bounded
+    leading segment of it (so ``"X | by A | Medium"`` collapses to ``"X"``).
+    Otherwise returns ``title_text`` unchanged — a ``<title>`` that merely
+    *contains* a separator is never truncated unless an actual ``<h1>`` matches
+    its leading segment.
+    """
+    if not h1_text:
+        return title_text
+    nt = ' '.join(title_text.split())
+    nh = ' '.join(h1_text.split())
+    if nt == nh:
+        return nh
+    if any(nt.startswith(nh + sep) for sep in _TITLE_SUFFIX_SEPARATORS):
+        return nh
+    return title_text
 
 
 def _build_data_uri(data: bytes) -> Optional[str]:

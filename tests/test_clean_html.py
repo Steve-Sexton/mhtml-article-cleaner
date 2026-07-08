@@ -588,6 +588,92 @@ def test_clean_html_dedupes_h1_inside_hs_cos_wrapper() -> None:
     assert 'body' in out
 
 
+def test_clean_html_strips_interactive_and_structural_chrome() -> None:
+    """Regression (VentureBeat): a page whose article root also encloses a site
+    ``<header>`` (carrying the headline) and a newsletter ``<form>`` with
+    ``<button>`` controls must come out with neither. Stripping the header also
+    removes the duplicate ``<h1>``: the body headline ("Cool Headline") differs
+    from the ``<title>`` only by a " | VentureBeat" site suffix, so plain dedupe
+    leaves both — removing the chrome header is what collapses it to one.
+    """
+    html = (
+        '<html><head><title>Cool Headline | VentureBeat</title></head><body>'
+        '<div>'
+        '<nav><a href="#">menu</a></nav>'
+        '<header><h1>Cool Headline</h1></header>'
+        '<p>Real article paragraph one, long enough to dominate the page text.</p>'
+        '<p>Real article paragraph two keeps this div the largest.</p>'
+        '<form><button></button><button>Get updates</button></form>'
+        '<footer>VB Daily AI Weekly Privacy Notice</footer>'
+        '</div></body></html>'
+    )
+    out = _clean(html)
+    # Article body survives.
+    assert 'Real article paragraph one' in out
+    assert 'Real article paragraph two' in out
+    # All interactive/structural chrome is gone.
+    for fragment in ('<form', '<button', '<nav', '<header', '<footer',
+                     'Get updates', 'menu', 'VB Daily'):
+        assert fragment not in out, fragment
+    # The leaked-header headline no longer duplicates the prepended title.
+    assert out.count('<h1>') == 1
+
+
+def test_clean_html_strips_aside_newsletter_block() -> None:
+    """Regression (VentureBeat): the newsletter/promo block lives in an
+    ``<aside>`` nested inside the ``<article>`` (unclassed, so the noise-token
+    matcher can't see it). ``<aside>`` is tangential chrome — strip it wholesale
+    so "Subscribe to get latest news"/"You're in!" text does not trail the body.
+    """
+    html = (
+        '<html><head><title>Headline</title></head><body>'
+        '<article>'
+        '<p>Real article body paragraph that dominates the page text here.</p>'
+        '<aside><div><h5>Subscribe to get latest news!</h5>'
+        "<span>You're in!</span></div></aside>"
+        '</article></body></html>'
+    )
+    out = _clean(html)
+    assert 'Real article body paragraph' in out
+    assert '<aside' not in out
+    assert 'Subscribe to get latest news' not in out
+    assert "You're in" not in out
+
+
+def test_clean_html_prefers_clean_body_h1_over_suffixed_title() -> None:
+    """Regression (Medium): the <title> carries a ' | by Author | Medium' suffix
+    the body <h1> lacks. Prefer the clean body <h1> as the canonical title so the
+    headline isn't littered with site chrome AND the two <h1>s collapse to one.
+    """
+    html = (
+        '<html><head>'
+        '<title>Cool Headline: A Subtitle | by Jane Doe | Medium</title>'
+        '</head><body><article>'
+        '<h1>Cool Headline: A Subtitle</h1>'
+        '<p>body text that dominates the page here.</p>'
+        '</article></body></html>'
+    )
+    out = _clean(html)
+    assert out.count('<h1>') == 1
+    assert 'by Jane Doe' not in out
+    assert 'Medium' not in out
+    # The colon inside the real headline must be preserved (we only cut on ' | ').
+    assert 'Cool Headline: A Subtitle' in out
+
+
+def test_clean_html_keeps_title_with_separator_when_no_matching_h1() -> None:
+    """A <title> containing ' | ' must NOT be truncated when no body <h1>
+    matches its leading segment — only an actual duplicate headline triggers it.
+    """
+    html = (
+        '<html><head><title>Alpha | Beta</title></head><body>'
+        '<article><p>body</p></article></body></html>'
+    )
+    cleaner = MHTMLCleaner(mhtml_path="unused", downloader=lambda url: url)
+    cleaner.clean_html(html, images={})
+    assert cleaner.title == 'Alpha | Beta'
+
+
 def test_find_article_root_ignores_substring_id_matches() -> None:
     """An id like ``mainstream-nav`` must not be picked as the article root."""
     html = (
